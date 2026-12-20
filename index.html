@@ -1,0 +1,495 @@
+
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Isuzu SAZ HC 40 Simulator</title>
+
+<style>
+*{box-sizing:border-box}
+html,body{
+ margin:0;width:100%;height:100%;
+ overflow:hidden;background:#101820;
+ font-family:Arial,sans-serif;
+ touch-action:none;
+}
+canvas{display:block}
+#game{position:fixed;inset:0}
+#loading{
+ position:fixed;inset:0;z-index:20;
+ background:linear-gradient(#101820,#263746);
+ display:flex;align-items:center;justify-content:center;
+ color:white;text-align:center;
+}
+.loadbox{width:85%;max-width:400px}
+.logo{font-size:27px;font-weight:900;letter-spacing:2px}
+.sub{font-size:12px;color:#b7c7d5;margin:15px}
+.bar{
+ width:100%;height:12px;border-radius:20px;
+ background:#344553;overflow:hidden;margin-top:20px;
+}
+#fill{height:100%;width:0%;background:#20c879}
+#percent{font-size:22px;font-weight:bold;margin-top:12px}
+#error{color:#ff7777;font-size:13px;margin-top:15px}
+#hud{
+ position:fixed;inset:0;z-index:5;
+ pointer-events:none;color:white;
+}
+.top{
+ position:absolute;top:12px;left:12px;right:12px;
+ display:flex;justify-content:space-between;
+ align-items:center;
+}
+.panel{
+ background:#101820cc;padding:10px 14px;
+ border-radius:10px;font-size:13px;
+}
+button{
+ border:0;color:white;background:#1678cf;
+ padding:12px 15px;border-radius:10px;
+ font-weight:bold;font-size:13px;
+ touch-action:none;
+}
+.controls{
+ position:absolute;bottom:20px;left:15px;right:15px;
+ display:flex;justify-content:space-between;
+ align-items:end;
+}
+.group{display:flex;gap:8px;pointer-events:auto}
+.group button{min-width:58px;min-height:54px}
+.pedals{display:flex;gap:8px}
+.pedals button{height:72px;min-width:65px}
+#cameraButtons{
+ position:absolute;top:65px;right:12px;
+ display:flex;gap:7px;pointer-events:auto;
+}
+#cameraButtons button{background:#263c50}
+#cameraButtons button.active{background:#16a36b}
+#hint{
+ position:absolute;bottom:105px;left:50%;
+ transform:translateX(-50%);
+ background:#101820aa;padding:8px 12px;
+ border-radius:8px;font-size:11px;white-space:nowrap;
+}
+@media(max-height:420px){
+ .controls{bottom:7px}
+ .pedals button{height:55px}
+ .group button{min-height:45px}
+}
+</style>
+
+<script type="importmap">
+{
+ "imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+ }
+}
+</script>
+</head>
+
+<body>
+<div id="game"></div>
+
+<div id="loading">
+ <div class="loadbox">
+  <div class="logo">ISUZU SAZ HC 40</div>
+  <div class="sub">BUS SIMULATOR</div>
+  <div id="status">O‘yin yuklanmoqda...</div>
+  <div class="bar"><div id="fill"></div></div>
+  <div id="percent">0%</div>
+  <div id="error"></div>
+ </div>
+</div>
+
+<div id="hud" style="display:none">
+ <div class="top">
+  <div class="panel">ISUZU SAZ HC 40</div>
+  <div class="panel" id="speed">0 km/h</div>
+ </div>
+
+ <div id="cameraButtons">
+  <button id="fpp">FPP</button>
+  <button id="tpp" class="active">TPP</button>
+ </div>
+
+ <div id="hint">Ekranni surib kamerani aylantiring</div>
+
+ <div class="controls">
+  <div class="group">
+   <button id="left">◀</button>
+   <button id="right">▶</button>
+  </div>
+  <div class="pedals">
+   <button id="brake" style="background:#bd3434">TORMOZ</button>
+   <button id="gas" style="background:#168c4e">GAZ</button>
+  </div>
+ </div>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+
+const container=document.getElementById('game');
+const loading=document.getElementById('loading');
+const fill=document.getElementById('fill');
+const percent=document.getElementById('percent');
+const statusText=document.getElementById('status');
+const errorText=document.getElementById('error');
+const hud=document.getElementById('hud');
+
+let scene,camera,renderer,bus;
+let mode='TPP';
+let yaw=0,pitch=0.12;
+let drag=false,lastX=0,lastY=0;
+let speed=0,steering=0;
+let gas=0,brake=0;
+let wheels={};
+let wheelRadius=0.48;
+let loaded=false;
+let lastTime=0;
+
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+function progress(value){
+ value=clamp(Math.floor(value),0,100);
+ fill.style.width=value+'%';
+ percent.textContent=value+'%';
+}
+
+function initScene(){
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x9bb6ca);
+ scene.fog=new THREE.Fog(0x9bb6ca,65,150);
+
+ camera=new THREE.PerspectiveCamera(
+  70,innerWidth/innerHeight,0.05,250
+ );
+
+ renderer=new THREE.WebGLRenderer({
+  antialias:false,
+  powerPreference:'high-performance',
+  alpha:false
+ });
+
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.outputColorSpace=THREE.SRGBColorSpace;
+ renderer.toneMapping=THREE.ACESFilmicToneMapping;
+ renderer.toneMappingExposure=1.1;
+ container.appendChild(renderer.domElement);
+
+ const hemi=new THREE.HemisphereLight(0xffffff,0x667766,2);
+ scene.add(hemi);
+
+ const sun=new THREE.DirectionalLight(0xffffff,2);
+ sun.position.set(-25,40,-20);
+ scene.add(sun);
+
+ // 100 x 100 metr xarita
+ const ground=new THREE.Mesh(
+  new THREE.PlaneGeometry(100,100),
+  new THREE.MeshStandardMaterial({
+   color:0x777b76,roughness:0.95
+  })
+ );
+ ground.rotation.x=-Math.PI/2;
+ ground.position.y=-0.03;
+ scene.add(ground);
+
+ // Asfalt yo'l
+ const road=new THREE.Mesh(
+  new THREE.PlaneGeometry(8,90),
+  new THREE.MeshStandardMaterial({
+   color:0x34383c,roughness:0.95
+  })
+ );
+ road.rotation.x=-Math.PI/2;
+ road.position.y=-0.01;
+ scene.add(road);
+
+ // Yo'l chiziqlari
+ const lineMat=new THREE.MeshBasicMaterial({color:0xffffff});
+ for(let z=-42;z<45;z+=8){
+  const line=new THREE.Mesh(
+   new THREE.PlaneGeometry(0.12,3),
+   lineMat
+  );
+  line.rotation.x=-Math.PI/2;
+  line.position.set(0,0.005,z);
+  scene.add(line);
+ }
+
+ // Xarita chegarasi
+ const grid=new THREE.GridHelper(100,20,0x536b5c,0x718078);
+ grid.position.y=0.01;
+ scene.add(grid);
+}
+
+function loadBus(){
+ return new Promise((resolve,reject)=>{
+  const loader=new GLTFLoader();
+
+  let simulated=0;
+  const progressTimer=setInterval(()=>{
+   simulated=Math.min(simulated+1,90);
+   if(!loaded) progress(simulated);
+  },150);
+
+  loader.load(
+   './source/Untitled.glb',
+
+   gltf=>{
+    loaded=true;
+    clearInterval(progressTimer);
+
+    bus=gltf.scene;
+    scene.add(bus);
+
+    bus.updateMatrixWorld(true);
+
+    // Model o'lchamlarini aniqlash
+    const box=new THREE.Box3().setFromObject(bus);
+    const size=box.getSize(new THREE.Vector3());
+
+    console.log('BUS SIZE:',size);
+    console.log('BUS NODES:',bus.children);
+
+    // Modelni yerga joylashtirish
+    const center=box.getCenter(new THREE.Vector3());
+    bus.position.x-=center.x;
+    bus.position.z-=center.z;
+    bus.position.y-=box.min.y;
+
+    bus.updateMatrixWorld(true);
+
+    // G'ildirak pivotlarini topish
+    wheels={
+     frontLeft:bus.getObjectByName('wheel_lf_dummy'),
+     frontRight:bus.getObjectByName('wheel_rf_dummy'),
+     backLeft:bus.getObjectByName('wheel_lb_dummy'),
+     backRight:bus.getObjectByName('wheel_rb_dummy')
+    };
+
+    console.log('WHEELS:',wheels);
+
+    if(Object.values(wheels).some(w=>!w)){
+     console.warn('Ba’zi g‘ildirak pivotlari topilmadi');
+    }
+
+    // FPP kamera uchun taxminiy haydovchi nuqtasi
+    resolve();
+   },
+
+   xhr=>{
+    if(xhr.total>0){
+     progress(Math.min(99,xhr.loaded/xhr.total*100));
+    }
+   },
+
+   error=>{
+    loaded=false;
+    clearInterval(progressTimer);
+    reject(error);
+   }
+  );
+ });
+}
+
+function getCamera(){
+ if(!bus)return;
+
+ if(mode==='FPP'){
+  // Haydovchi nigohi
+  const position=new THREE.Vector3(-0.45,1.48,-2.15);
+  bus.localToWorld(position);
+  camera.position.copy(position);
+
+  const direction=new THREE.Vector3(
+   Math.sin(yaw)*Math.cos(pitch),
+   Math.sin(pitch),
+   -Math.cos(yaw)*Math.cos(pitch)
+  );
+
+  const target=position.clone().add(direction);
+  camera.lookAt(target);
+ }else{
+  const distance=9;
+  const height=3.5;
+
+  const offset=new THREE.Vector3(
+   Math.sin(yaw)*distance,
+   height+Math.sin(pitch)*4,
+   Math.cos(yaw)*distance
+  );
+
+  const target=new THREE.Vector3(0,1.3,0);
+  bus.localToWorld(target);
+  target.add(offset.clone().multiplyScalar(0));
+
+  camera.position.copy(target).add(offset);
+  camera.lookAt(target);
+ }
+}
+
+function setMode(next){
+ mode=next;
+ document.getElementById('fpp').classList.toggle('active',mode==='FPP');
+ document.getElementById('tpp').classList.toggle('active',mode==='TPP');
+ getCamera();
+}
+
+document.getElementById('fpp').onclick=()=>setMode('FPP');
+document.getElementById('tpp').onclick=()=>setMode('TPP');
+
+// Sensorli kamera aylantirish
+rendererPointer();
+
+function rendererPointer(){
+ const el=container;
+
+ el.addEventListener('pointerdown',e=>{
+  drag=true;
+  lastX=e.clientX;
+  lastY=e.clientY;
+ });
+
+ window.addEventListener('pointerup',()=>drag=false);
+
+ el.addEventListener('pointermove',e=>{
+  if(!drag)return;
+
+  const dx=e.clientX-lastX;
+  const dy=e.clientY-lastY;
+
+  yaw-=dx*0.005;
+  pitch=clamp(pitch-dy*0.004,-1.25,1.25);
+
+  lastX=e.clientX;
+  lastY=e.clientY;
+ });
+}
+
+// Mobil boshqaruv tugmalari
+function holdButton(id,callback){
+ const el=document.getElementById(id);
+ el.addEventListener('pointerdown',e=>{
+  e.preventDefault();
+  el.setPointerCapture(e.pointerId);
+  callback(true);
+ });
+ ['pointerup','pointercancel','lostpointercapture'].forEach(event=>{
+  el.addEventListener(event,()=>callback(false));
+ });
+}
+
+holdButton('gas',v=>gas=v?1:0);
+holdButton('brake',v=>brake=v?1:0);
+holdButton('left',v=>{if(v)steering=-1;else if(steering<0)steering=0});
+holdButton('right',v=>{if(v)steering=1;else if(steering>0)steering=0});
+
+window.addEventListener('keydown',e=>{
+ if(e.key==='ArrowUp'||e.key==='w')gas=1;
+ if(e.key==='ArrowDown'||e.key==='s')brake=1;
+ if(e.key==='ArrowLeft'||e.key==='a')steering=-1;
+ if(e.key==='ArrowRight'||e.key==='d')steering=1;
+});
+
+window.addEventListener('keyup',e=>{
+ if(e.key==='ArrowUp'||e.key==='w')gas=0;
+ if(e.key==='ArrowDown'||e.key==='s')brake=0;
+ if(['ArrowLeft','a','ArrowRight','d'].includes(e.key))steering=0;
+});
+
+function updateWheels(distance,dt){
+ const roll=distance/wheelRadius;
+
+ Object.values(wheels).forEach(w=>{
+  if(w)w.rotation.x+=roll;
+ });
+
+ // Old g'ildiraklarni burish
+ if(wheels.frontLeft){
+  wheels.frontLeft.rotation.y=steering*0.35;
+ }
+ if(wheels.frontRight){
+  wheels.frontRight.rotation.y=steering*0.35;
+ }
+}
+
+function animate(time){
+ requestAnimationFrame(animate);
+
+ const dt=Math.min((time-lastTime)/1000,0.05)||0;
+ lastTime=time;
+
+ if(bus){
+  const oldSpeed=speed;
+
+  if(gas)speed+=3.0*dt;
+  if(brake)speed-=7.0*dt;
+  if(!gas&&!brake)speed*=Math.pow(0.985,dt*60);
+
+  speed=clamp(speed,-3,18);
+
+  const distance=speed*dt;
+  bus.position.z-=distance;
+
+  // Old g'ildiraklar yo'nalishi
+  bus.rotation.y=THREE.MathUtils.damp(
+   bus.rotation.y,
+   steering*0.045,
+   4,dt
+  );
+
+  updateWheels(distance,dt);
+
+  document.getElementById('speed').textContent=
+   Math.round(Math.abs(speed)*3.6)+' km/h';
+
+  getCamera();
+ }
+
+ renderer.render(scene,camera);
+}
+
+window.addEventListener('resize',()=>{
+ if(!camera||!renderer)return;
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+});
+
+async function start(){
+ try{
+  initScene();
+  statusText.textContent='Avtobus modeli yuklanmoqda...';
+
+  await loadBus();
+
+  progress(100);
+  statusText.textContent='Yuklash tugadi!';
+
+  await new Promise(resolve=>setTimeout(resolve,400));
+
+  loading.style.display='none';
+  hud.style.display='block';
+
+  setMode('TPP');
+  animate(0);
+
+ }catch(error){
+  console.error(error);
+  errorText.textContent=
+   'Model yuklanmadi. Fayl manzili va GitHub Pages sozlamalarini tekshiring.';
+  statusText.textContent='Yuklashda xatolik!';
+ }
+}
+
+start();
+</script>
+</body>
+</html>
